@@ -1,3 +1,5 @@
+import nasheedAsset from "@/assets/wedding-nasheed.m4a.asset.json";
+
 /**
  * Edit this file to personalise every part of the invitation.
  * Dates use ISO format with Vijayawada's UTC+5:30 offset.
@@ -85,8 +87,8 @@ export const wedding = {
       "https://www.google.com/maps?q=Saisudha%20Function%20Hall%20Mahadevapuram%20Colony%20Vijayawada&output=embed",
   },
   music: {
-    // Add the licensed nasheed audio file URL here; while null, no music control is shown.
-    src: null as string | null,
+    // The nasheed audio file; set to null to turn the music and its control off.
+    src: nasheedAsset.url as string | null,
     // Playback loudness from 0 (silent) to 1 (full).
     volume: 0.6,
   },
