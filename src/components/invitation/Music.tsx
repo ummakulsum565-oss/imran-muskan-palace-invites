@@ -60,11 +60,12 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     audio
       .play()
       .then(() => {
-        const step = targetVolume / (FADE_MS / FADE_STEP_MS);
+        // Fade by elapsed time so a busy page cannot stretch the fade-in.
+        const startedAt = performance.now();
         fadeRef.current = setInterval(() => {
-          const next = Math.min(targetVolume, audio.volume + step);
-          audio.volume = next;
-          if (next >= targetVolume) stopFade();
+          const progress = Math.min(1, (performance.now() - startedAt) / FADE_MS);
+          audio.volume = targetVolume * progress;
+          if (progress >= 1) stopFade();
         }, FADE_STEP_MS);
       })
       .catch(() => {
@@ -73,6 +74,27 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         setPlaying(false);
       });
   }, [stopFade, targetVolume]);
+
+  // Try to begin on the cover page; when the browser blocks that, begin on the guest's first tap or key press.
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const events = ["click", "pointerup", "touchend", "keydown"] as const;
+    const onGesture = (event: Event) => {
+      const target = event.target;
+      // The music button decides for itself whether to play or pause.
+      if (target instanceof Element && target.closest("[data-music-toggle]")) return;
+      start();
+    };
+    const detach = () => {
+      events.forEach((name) => window.removeEventListener(name, onGesture, true));
+      audio.removeEventListener("play", detach);
+    };
+    events.forEach((name) => window.addEventListener(name, onGesture, true));
+    audio.addEventListener("play", detach);
+    start();
+    return detach;
+  }, [src, start]);
 
   const toggle = useCallback(() => {
     const audio = audioRef.current;
@@ -96,7 +118,7 @@ export function useMusic() {
   return useContext(MusicContext);
 }
 
-export function MusicButton() {
+export function MusicButton({ className = "" }: { className?: string }) {
   const { available, playing, toggle } = useMusic();
   if (!available) return null;
   const Icon = playing ? Volume2 : VolumeX;
@@ -104,11 +126,12 @@ export function MusicButton() {
     <button
       type="button"
       data-testid="music-toggle"
+      data-music-toggle
       onClick={toggle}
       aria-pressed={playing}
       aria-label={playing ? "Pause the nasheed" : "Play the nasheed"}
       title={playing ? "Pause the nasheed" : "Play the nasheed"}
-      className="grid size-9 shrink-0 place-items-center rounded-full border border-gold/55 text-gold-light transition duration-300 hover:border-gold hover:bg-gold/10 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold"
+      className={`grid size-9 shrink-0 place-items-center rounded-full border border-gold/55 text-gold-light transition duration-300 hover:border-gold hover:bg-gold/10 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold ${className}`}
     >
       <Icon className="size-4" aria-hidden="true" />
     </button>
