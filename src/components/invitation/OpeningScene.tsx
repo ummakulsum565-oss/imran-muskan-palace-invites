@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { ArrowDown, ArrowUpRight } from "lucide-react";
 import { wedding } from "@/config/wedding";
@@ -7,14 +7,41 @@ import { MusicButton, useMusic } from "./Music";
 
 const PalaceScene = lazy(() => import("./PalaceScene"));
 
+// If the palace has not drawn by then, the guest may enter anyway.
+const SCENE_WAIT_MS = 10000;
+// The doors report when they are open; this only ends the entrance if they never do.
+const DOORS_FALLBACK_MS = 5000;
+// Entrance length when there is no 3D palace to wait for.
+const PLAIN_ENTRANCE_MS = 900;
+
+/** Keeps the invitation usable when the 3D palace cannot be shown. */
+class SceneBoundary extends Component<{ onError: () => void; children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override componentDidCatch() {
+    this.props.onError();
+  }
+  override render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
 export function OpeningScene({ onComplete }: { onComplete: () => void }) {
   const prefersReducedMotion = useReducedMotion();
   const reducedMotion = prefersReducedMotion === true;
-  const [sceneReady, setSceneReady] = useState(false);
+  const [sceneLive, setSceneLive] = useState(false);
+  const [sceneWaitOver, setSceneWaitOver] = useState(false);
   const [opening, setOpening] = useState(false);
+  const [doorsOpen, setDoorsOpen] = useState(false);
   const [webglAvailable, setWebglAvailable] = useState(true);
+  const openRequested = useRef(false);
   const { start: startMusic } = useMusic();
-  const handleReady = useCallback(() => setSceneReady(true), []);
+  const handleReady = useCallback(() => setSceneLive(true), []);
+  const handleDoorsOpen = useCallback(() => setDoorsOpen(true), []);
+  const handleSceneError = useCallback(() => setWebglAvailable(false), []);
+  const sceneReady = sceneLive || sceneWaitOver || !webglAvailable;
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
@@ -22,17 +49,33 @@ export function OpeningScene({ onComplete }: { onComplete: () => void }) {
     const canvas = document.createElement("canvas");
     const supported = Boolean(canvas.getContext("webgl2") || canvas.getContext("webgl"));
     setWebglAvailable(supported);
-    if (!supported) setSceneReady(true);
+    const waitTimer = setTimeout(() => setSceneWaitOver(true), SCENE_WAIT_MS);
     return () => {
+      clearTimeout(waitTimer);
       document.body.style.overflow = previousOverflow;
     };
   }, []);
 
+  // Move on once the doors have finished opening, never part-way through.
   useEffect(() => {
     if (!opening) return;
-    const timer = setTimeout(onComplete, reducedMotion ? 250 : 2300);
+    if (doorsOpen && !reducedMotion) {
+      onComplete();
+      return;
+    }
+    const sceneShown = sceneLive && webglAvailable;
+    const wait = reducedMotion ? 250 : sceneShown ? DOORS_FALLBACK_MS : PLAIN_ENTRANCE_MS;
+    const timer = setTimeout(onComplete, wait);
     return () => clearTimeout(timer);
-  }, [onComplete, opening, reducedMotion]);
+  }, [doorsOpen, onComplete, opening, reducedMotion, sceneLive, webglAvailable]);
+
+  const openInvitation = useCallback(() => {
+    // Only the first tap counts; later ones cannot restart the entrance.
+    if (openRequested.current) return;
+    openRequested.current = true;
+    startMusic();
+    setOpening(true);
+  }, [startMusic]);
 
   return (
     <motion.section
@@ -46,9 +89,16 @@ export function OpeningScene({ onComplete }: { onComplete: () => void }) {
       <div className="palace-fallback absolute inset-0" aria-hidden="true" />
       {webglAvailable && (
         <div className="absolute inset-0" data-scene-ready={sceneReady ? "true" : undefined}>
-          <Suspense fallback={null}>
-            <PalaceScene opening={opening} reducedMotion={reducedMotion} onReady={handleReady} />
-          </Suspense>
+          <SceneBoundary onError={handleSceneError}>
+            <Suspense fallback={null}>
+              <PalaceScene
+                opening={opening}
+                reducedMotion={reducedMotion}
+                onReady={handleReady}
+                onDoorsOpen={handleDoorsOpen}
+              />
+            </Suspense>
+          </SceneBoundary>
         </div>
       )}
       {!webglAvailable && <div data-scene-ready="true" className="absolute" />}
@@ -150,10 +200,7 @@ export function OpeningScene({ onComplete }: { onComplete: () => void }) {
               type="button"
               data-testid="open-invitation"
               disabled={!sceneReady || opening}
-              onClick={() => {
-                startMusic();
-                setOpening(true);
-              }}
+              onClick={openInvitation}
               className="ornate-button group relative inline-flex min-h-13 items-center justify-center gap-4 overflow-hidden rounded-full border border-gold/70 bg-gold px-7 py-3.5 text-[10px] font-semibold tracking-[0.22em] text-emerald-deep shadow-gold transition duration-500 hover:-translate-y-0.5 hover:bg-gold-light focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold disabled:cursor-wait disabled:opacity-70 sm:px-10 sm:text-xs"
             >
               <span>{sceneReady ? "OPEN YOUR INVITATION" : "PREPARING YOUR INVITATION"}</span>

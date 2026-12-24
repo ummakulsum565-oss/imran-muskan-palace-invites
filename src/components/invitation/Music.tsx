@@ -25,6 +25,8 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const targetVolume: number = wedding.music.volume;
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fadeRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // True once the guest pauses with the music button, so taps elsewhere never restart it.
+  const pausedByGuestRef = useRef(false);
   const [playing, setPlaying] = useState(false);
 
   const stopFade = useCallback(() => {
@@ -37,16 +39,24 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     const audio = new Audio();
     audio.src = src;
     audio.loop = true;
-    audio.preload = "none";
+    // Buffer ahead so the first tap is answered with sound straight away.
+    audio.preload = "auto";
     const onPlay = () => setPlaying(true);
     const onPause = () => setPlaying(false);
+    // A failed download leaves the control showing "off"; the next tap or the button tries again.
+    const onError = () => {
+      stopFade();
+      setPlaying(false);
+    };
     audio.addEventListener("play", onPlay);
     audio.addEventListener("pause", onPause);
+    audio.addEventListener("error", onError);
     audioRef.current = audio;
     return () => {
       stopFade();
       audio.removeEventListener("play", onPlay);
       audio.removeEventListener("pause", onPause);
+      audio.removeEventListener("error", onError);
       audio.pause();
       audioRef.current = null;
     };
@@ -54,7 +64,10 @@ export function MusicProvider({ children }: { children: ReactNode }) {
 
   const start = useCallback(() => {
     const audio = audioRef.current;
-    if (!audio || !audio.paused) return;
+    if (!audio) return;
+    // After a failed download, load the file again; otherwise never interrupt music that is already going.
+    if (audio.error) audio.load();
+    else if (!audio.paused) return;
     stopFade();
     audio.volume = 0;
     audio
@@ -69,7 +82,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         }, FADE_STEP_MS);
       })
       .catch(() => {
-        // Playback was blocked; the music button lets the guest start it.
+        // Playback was blocked or the file did not load; the next tap or the music button starts it.
         audio.volume = targetVolume;
         setPlaying(false);
       });
@@ -84,14 +97,16 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       const target = event.target;
       // The music button decides for itself whether to play or pause.
       if (target instanceof Element && target.closest("[data-music-toggle]")) return;
+      if (pausedByGuestRef.current) return;
       start();
     };
+    // Keep listening until sound is really coming out, so a failed first attempt is retried.
     const detach = () => {
       events.forEach((name) => window.removeEventListener(name, onGesture, true));
-      audio.removeEventListener("play", detach);
+      audio.removeEventListener("playing", detach);
     };
     events.forEach((name) => window.addEventListener(name, onGesture, true));
-    audio.addEventListener("play", detach);
+    audio.addEventListener("playing", detach);
     start();
     return detach;
   }, [src, start]);
@@ -99,8 +114,11 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const toggle = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    if (audio.paused) start();
-    else {
+    if (audio.paused || audio.error) {
+      pausedByGuestRef.current = false;
+      start();
+    } else {
+      pausedByGuestRef.current = true;
       stopFade();
       audio.pause();
     }

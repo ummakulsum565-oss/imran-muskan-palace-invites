@@ -9,10 +9,12 @@ import {
 } from "@react-three/postprocessing";
 import { ToneMappingMode } from "postprocessing";
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
+  type RefObject,
 } from "react";
 import * as THREE from "three";
 
@@ -24,6 +26,17 @@ const COLORS = {
   goldLight: "#f3d896",
   ivory: "#fff8ea",
 };
+
+// How long the doors take to swing fully open or closed, in seconds.
+const DOOR_SWING_SECONDS = 2.2;
+const DOOR_OPEN_ANGLE = Math.PI * 0.61;
+// Longest step one frame may advance the doors, so a slow frame never makes them jump.
+const MAX_DOOR_STEP = 0.1;
+
+// Starts gently, speeds up, then settles: the way a heavy door moves.
+function easeInOutCubic(t: number) {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
 
 function seededRandom(seed: number) {
   let value = seed;
@@ -173,12 +186,11 @@ function ArchFrame({
 
 function DoorPanel({
   side,
-  opening,
-  reducedMotion,
+  progress,
 }: {
   side: "left" | "right";
-  opening: boolean;
-  reducedMotion: boolean;
+  /** 0 = closed, 1 = fully open; advanced by the scene's stepper. */
+  progress: RefObject<number>;
 }) {
   const hinge = useRef<THREE.Group>(null);
   const texture = useMemo(createDoorTexture, []);
@@ -188,12 +200,9 @@ function DoorPanel({
 
   useEffect(() => () => texture.dispose(), [texture]);
 
-  useFrame((_, delta) => {
+  useFrame(() => {
     if (!hinge.current) return;
-    const target = opening ? direction * Math.PI * 0.61 : 0;
-    hinge.current.rotation.y = reducedMotion
-      ? target
-      : THREE.MathUtils.damp(hinge.current.rotation.y, target, 2.15, Math.min(delta, 0.05));
+    hinge.current.rotation.y = direction * DOOR_OPEN_ANGLE * easeInOutCubic(progress.current);
   });
 
   return (
@@ -423,7 +432,13 @@ function FloralFrame() {
   );
 }
 
-function Architecture({ opening, reducedMotion }: { opening: boolean; reducedMotion: boolean }) {
+function Architecture({
+  doorProgress,
+  reducedMotion,
+}: {
+  doorProgress: RefObject<number>;
+  reducedMotion: boolean;
+}) {
   const stoneTexture = useMemo(createStoneTexture, []);
   useEffect(() => () => stoneTexture.dispose(), [stoneTexture]);
 
@@ -470,8 +485,8 @@ function Architecture({ opening, reducedMotion }: { opening: boolean; reducedMot
         </group>
       ))}
 
-      <DoorPanel side="left" opening={opening} reducedMotion={reducedMotion} />
-      <DoorPanel side="right" opening={opening} reducedMotion={reducedMotion} />
+      <DoorPanel side="left" progress={doorProgress} />
+      <DoorPanel side="right" progress={doorProgress} />
       <FloralFrame />
 
       {[0, 1, 2].map((step) => (
@@ -508,8 +523,15 @@ function Architecture({ opening, reducedMotion }: { opening: boolean; reducedMot
   );
 }
 
-function CameraRig({ opening, reducedMotion }: { opening: boolean; reducedMotion: boolean }) {
+function CameraRig({
+  openingRef,
+  reducedMotion,
+}: {
+  openingRef: RefObject<boolean>;
+  reducedMotion: boolean;
+}) {
   useFrame((state, delta) => {
+    const opening = openingRef.current;
     const safeDelta = Math.min(delta, 0.05);
     const targetX = reducedMotion ? 0 : state.pointer.x * 0.42;
     const targetY = 2.65 + (reducedMotion ? 0 : state.pointer.y * 0.18);
@@ -529,27 +551,19 @@ function CameraRig({ opening, reducedMotion }: { opening: boolean; reducedMotion
   return null;
 }
 
-function SceneContent({
-  opening,
+/**
+ * Everything that is drawn. It takes no changing props, so tapping the
+ * opening button never re-renders the scene; the doors and camera read refs.
+ */
+const SceneBody = memo(function SceneBody({
+  doorProgress,
+  openingRef,
   reducedMotion,
-  onReady,
 }: {
-  opening: boolean;
+  doorProgress: RefObject<number>;
+  openingRef: RefObject<boolean>;
   reducedMotion: boolean;
-  onReady: () => void;
 }) {
-  const { gl, scene, camera } = useThree();
-  const frames = useRef(0);
-
-  useEffect(() => {
-    Object.assign(window, { __three: { gl, scene, camera } });
-  }, [camera, gl, scene]);
-
-  useFrame(() => {
-    frames.current += 1;
-    if (frames.current === 1) onReady();
-  });
-
   return (
     <>
       <color attach="background" args={[COLORS.night]} />
@@ -574,9 +588,9 @@ function SceneContent({
       />
       <spotLight position={[0, 7, 6]} color={COLORS.goldLight} intensity={45} angle={0.42} penumbra={0.8} distance={24} />
       <Crescent />
-      <Architecture opening={opening} reducedMotion={reducedMotion} />
+      <Architecture doorProgress={doorProgress} reducedMotion={reducedMotion} />
       <GoldenDust reducedMotion={reducedMotion} />
-      <CameraRig opening={opening} reducedMotion={reducedMotion} />
+      <CameraRig openingRef={openingRef} reducedMotion={reducedMotion} />
       <EffectComposer multisampling={0}>
         <N8AO aoRadius={1.4} intensity={1.4} halfRes />
         <Bloom mipmapBlur luminanceThreshold={1} intensity={0.52} />
@@ -585,16 +599,71 @@ function SceneContent({
       </EffectComposer>
     </>
   );
+});
+
+function SceneContent({
+  opening,
+  reducedMotion,
+  onReady,
+  onDoorsOpen,
+}: {
+  opening: boolean;
+  reducedMotion: boolean;
+  onReady: () => void;
+  onDoorsOpen: () => void;
+}) {
+  const { gl, scene, camera, invalidate } = useThree();
+  const frames = useRef(0);
+  const openingRef = useRef(opening);
+  const doorProgress = useRef(0);
+  const reportedOpen = useRef(false);
+
+  useEffect(() => {
+    Object.assign(window, { __three: { gl, scene, camera, doorProgress } });
+  }, [camera, gl, scene]);
+
+  useEffect(() => {
+    openingRef.current = opening;
+    if (!opening) reportedOpen.current = false;
+    // With motion reduced the scene only draws on request, so ask for a frame.
+    invalidate();
+  }, [invalidate, opening]);
+
+  // The one stepper for the doors: a steady, timed swing towards open or closed.
+  useFrame((_, delta) => {
+    frames.current += 1;
+    if (frames.current === 1) onReady();
+
+    const target = openingRef.current ? 1 : 0;
+    if (doorProgress.current !== target) {
+      const step = Math.min(delta, MAX_DOOR_STEP) / DOOR_SWING_SECONDS;
+      doorProgress.current = reducedMotion
+        ? target
+        : target > doorProgress.current
+          ? Math.min(1, doorProgress.current + step)
+          : Math.max(0, doorProgress.current - step);
+    }
+    if (target === 1 && doorProgress.current === 1 && !reportedOpen.current) {
+      reportedOpen.current = true;
+      onDoorsOpen();
+    }
+  });
+
+  return (
+    <SceneBody doorProgress={doorProgress} openingRef={openingRef} reducedMotion={reducedMotion} />
+  );
 }
 
 export default function PalaceScene({
   opening,
   reducedMotion,
   onReady,
+  onDoorsOpen,
 }: {
   opening: boolean;
   reducedMotion: boolean;
   onReady: () => void;
+  onDoorsOpen: () => void;
 }) {
   return (
     <Canvas
@@ -604,7 +673,12 @@ export default function PalaceScene({
       camera={{ position: [0, 2.65, 12], fov: 43, near: 0.5, far: 60 }}
       gl={{ antialias: true, powerPreference: "high-performance" }}
     >
-      <SceneContent opening={opening} reducedMotion={reducedMotion} onReady={onReady} />
+      <SceneContent
+        opening={opening}
+        reducedMotion={reducedMotion}
+        onReady={onReady}
+        onDoorsOpen={onDoorsOpen}
+      />
     </Canvas>
   );
 }
