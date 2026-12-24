@@ -81,13 +81,13 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { title: "Imran & Muskan | Wedding Invitation" },
       {
         name: "description",
-        content: "A royal Muslim wedding invitation for Imran and Muskan, 10–11 January 2027 in Vijayawada.",
+        content: "Together with our families, we joyfully invite you to celebrate our special day. Tap to open our wedding invitation.",
       },
       { name: "theme-color", content: "#063D32" },
       { property: "og:title", content: "Imran & Muskan | Wedding Invitation" },
       {
         property: "og:description",
-        content: "Celebrate the Nikah and Walima of Imran and Muskan with their families in Vijayawada.",
+        content: "Together with our families, we joyfully invite you to celebrate our special day. Tap to open our wedding invitation.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },

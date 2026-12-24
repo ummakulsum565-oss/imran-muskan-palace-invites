@@ -3,6 +3,7 @@ import { motion, useReducedMotion } from "motion/react";
 import { ArrowDown, ArrowUpRight } from "lucide-react";
 import { wedding } from "@/config/wedding";
 import { OrnamentDivider } from "./Ornaments";
+import { useMusic } from "./Music";
 
 const PalaceScene = lazy(() => import("./PalaceScene"));
 
@@ -12,6 +13,7 @@ export function OpeningScene({ onComplete }: { onComplete: () => void }) {
   const [sceneReady, setSceneReady] = useState(false);
   const [opening, setOpening] = useState(false);
   const [webglAvailable, setWebglAvailable] = useState(true);
+  const { start: startMusic } = useMusic();
   const handleReady = useCallback(() => setSceneReady(true), []);
 
   useEffect(() => {
@@ -146,7 +148,10 @@ export function OpeningScene({ onComplete }: { onComplete: () => void }) {
               type="button"
               data-testid="open-invitation"
               disabled={!sceneReady || opening}
-              onClick={() => setOpening(true)}
+              onClick={() => {
+                startMusic();
+                setOpening(true);
+              }}
               className="ornate-button group relative inline-flex min-h-13 items-center justify-center gap-4 overflow-hidden rounded-full border border-gold/70 bg-gold px-7 py-3.5 text-[10px] font-semibold tracking-[0.22em] text-emerald-deep shadow-gold transition duration-500 hover:-translate-y-0.5 hover:bg-gold-light focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold disabled:cursor-wait disabled:opacity-70 sm:px-10 sm:text-xs"
             >
               <span>{sceneReady ? "OPEN YOUR INVITATION" : "PREPARING YOUR INVITATION"}</span>

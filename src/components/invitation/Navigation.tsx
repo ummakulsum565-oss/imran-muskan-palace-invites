@@ -1,4 +1,5 @@
 import { wedding } from "@/config/wedding";
+import { MusicButton } from "./Music";
 
 const links = [
   { href: "#our-story", label: "Our story" },
@@ -20,6 +21,7 @@ export function Navigation() {
               {link.label}
             </a>
           ))}
+          <MusicButton />
         </div>
       </div>
     </nav>

@@ -84,6 +84,12 @@ export const wedding = {
     embedUrl:
       "https://www.google.com/maps?q=Saisudha%20Function%20Hall%20Mahadevapuram%20Colony%20Vijayawada&output=embed",
   },
+  music: {
+    // Add the licensed nasheed audio file URL here; while null, no music control is shown.
+    src: null as string | null,
+    // Playback loudness from 0 (silent) to 1 (full).
+    volume: 0.6,
+  },
   photos: {
     // Optional: add a licensed couple portrait URL to use in the couple section.
     couple: null as string | null,
